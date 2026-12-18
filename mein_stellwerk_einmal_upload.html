@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#111827"><title>Mein Stellwerk</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1220;--panel:#172235;--line:#34445c;--muted:#a9b7ca;--accent:#56c5a5}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:#f4f7fb;font:15px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}header{padding:20px 17px 13px;background:#111b2d;border-bottom:1px solid var(--line)}h1{font-size:23px;margin:0 0 4px}small{color:var(--muted)}main{padding:14px;max-width:760px;margin:auto}.controls{display:grid;grid-template-columns:1fr;gap:9px}input,button{font:inherit;color:#f4f7fb;background:var(--panel);border:1px solid var(--line);border-radius:11px;padding:11px;width:100%}.tabs{display:grid;grid-template-columns:repeat(3,1fr);gap:7px;margin:13px 0}.tabs button.active{background:var(--accent);color:#06251d;border-color:var(--accent);font-weight:800}.room{background:#121d2e;border:1px solid var(--line);border-radius:17px;padding:10px}.row{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;margin-bottom:16px}.row.bottom{grid-template-columns:repeat(5,minmax(0,1fr));margin:0}.seat{min-height:84px;border:1px solid #42536b;border-radius:10px;background:#1a2940;padding:7px 4px;display:flex;flex-direction:column;justify-content:space-between;overflow-wrap:anywhere}.seat .label{font-size:10px;color:#b9c7d9;font-weight:700;line-height:1.2}.seat .person{font-size:11px;font-weight:700;line-height:1.25}.seat .code{font-size:9px;color:#8da0b8;margin-top:3px}.seat.empty .person{color:#7e8da3;font-weight:500}.seat.warn{border-color:#d6a64b}.section{font-size:12px;letter-spacing:.08em;color:var(--muted);margin:7px 0}.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:13px;margin-top:13px}.note{font-size:12px;line-height:1.45;color:var(--muted)}.status{font-size:12px;color:var(--accent);margin-top:8px;line-height:1.45}.warntext{color:#ffd27b}
+</style></head><body>
+<header><h1>Mein Stellwerk</h1><small>PDF einmal pro Woche hochladen · danach alle Tage und Schichten wechseln</small></header>
+<main>
+<div class="controls">
+<label><small>PDF-Dienstplan auswählen</small><input id="file" type="file" accept=".pdf,application/pdf"></label>
+<label><small>Datum</small><input id="date" type="date" value="2026-12-25"></label>
+</div>
+<div class="tabs"><button class="active" data-shift="F">Früh</button><button data-shift="M">Mittel</button><button data-shift="N">Nacht</button></div>
+<div class="section" id="heading">RAUMPLAN · FRÜHDIENST</div><div class="room"><div class="row" id="row1"></div><div class="row" id="row2"></div><div class="row bottom" id="row3"></div></div>
+<div class="card"><b id="summary">Noch kein PDF eingelesen</b><div id="status" class="status">Wähle den Wochen-Dienstplan einmal aus. Er wird lokal auf diesem iPhone gespeichert; danach kannst du Datum und Schicht beliebig wechseln.</div></div>
+<div class="card"><b>Hinweise</b><p class="note">A107, a107 und +107 werden als Dienstnummer 107 erkannt. Bei doppelten Dienstnummern zeigt die App „Mehrdeutig“, statt einen Namen zu erraten. Der gespeicherte Wochen-Dienstplan bleibt in diesem Browser auf diesem iPhone. Für das Einlesen wird eine Internetverbindung benötigt.</p></div>
+<div class="card"><b>Arbeitsplatz-Zuordnung</b><p class="note">NLT Ersatz, ST 3 und E Service bleiben frei. NLT 231/233/236 · ST 1 211/213/216 · ST 2 221/223/226 · Bus 1 101/106/111 · Bus 2 105/110/kein Nacht · Entstör 103/108/111 · STRAB 1 104/109/112 · STRAB 2 102/107/kein Nacht · Info 301/303/306 · Service 241/243/246 · Einsatzleiter 1/2/3.</p></div>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script>
+const seats=[
+{name:"Einsatzleiter",codes:{F:"1",M:"2",N:"3"},source:"Einsatzleiter"},
+{name:"NLT Ersatz",codes:{},source:"Leitstelle"},{name:"NLT",codes:{F:"231",M:"233",N:"236"},source:"Leitstelle"},{name:"ST 1",codes:{F:"211",M:"213",N:"216"},source:"Leitstelle"},{name:"ST 2",codes:{F:"221",M:"223",N:"226"},source:"Leitstelle"},
+{name:"ST 3",codes:{},source:"Leitstelle"},{name:"Bus 2",codes:{F:"105",M:"110"},source:"Leitstelle"},{name:"Bus 1",codes:{F:"101",M:"106",N:"111"},source:"Leitstelle"},{name:"Entstör",codes:{F:"103",M:"108",N:"111"},source:"Leitstelle"},{name:"STRAB 1",codes:{F:"104",M:"109",N:"112"},source:"Leitstelle"},
+{name:"STRAB 2",codes:{F:"102",M:"107"},source:"Leitstelle"},{name:"E Service",codes:{},source:"Leitstelle"},{name:"Service",codes:{F:"241",M:"243",N:"246"},source:"Infomanager"},{name:"Infomanager",codes:{F:"301",M:"303",N:"306"},source:"Infomanager"}];
+let shift="F", records=[], loaded=false;
+const dateEl=document.getElementById("date");
+function norm(s){return String(s||"").trim().replace(/^'+/,"").replace(/^[+]/,"").replace(/^[Aa]/,"").replace(/[§%*]$/,"").trim()}
+function render(){
+ document.getElementById("heading").textContent="RAUMPLAN · "+({F:"FRÜHDIENST",M:"MITTELDIENST",N:"NACHTDIENST"}[shift]);
+ ["row1","row2","row3"].forEach(id=>document.getElementById(id).innerHTML="");
+ const visible=[]; let ambiguous=0;
+ seats.forEach(s=>{
+  const code=s.codes[shift];
+  if(!code)return;
+  const hits=records.filter(r=>r.date===dateEl.value && r.section===s.source && norm(r.code)===norm(code));
+  const sameCodeSeats=seats.filter(other=>other.codes[shift]===code && other.source===s.source).length;
+  // Nur eindeutig besetzte Arbeitsplätze anzeigen. Unklare oder doppelt belegte Nummern bleiben verborgen.
+  if(sameCodeSeats>1 || hits.length>1){ambiguous++;return;}
+  if(hits.length!==1)return;
+  visible.push({seat:s,code,person:hits[0].name});
+ });
+ visible.forEach((item,i)=>{
+  const el=document.createElement("div");el.className="seat";
+  el.innerHTML='<div class="label"></div><div><div class="person"></div><div class="code"></div></div>';
+  el.querySelector(".label").textContent=item.seat.name;
+  el.querySelector(".person").textContent=item.person;
+  el.querySelector(".code").textContent="Dienst "+item.code;
+  document.getElementById(i<5?"row1":i<10?"row2":"row3").appendChild(el);
+ });
+ const status=document.getElementById("status");
+ if(loaded && visible.length===0) status.textContent="Für diesen Tag und diese Schicht wurden keine eindeutig besetzten Arbeitsplätze erkannt.";
+ else if(loaded && ambiguous) status.textContent=visible.length+" besetzte Arbeitsplätze angezeigt. "+ambiguous+" mehrdeutige Zuordnung(en) wurden vorsichtshalber ausgeblendet.";
+ else if(loaded) status.textContent=visible.length+" besetzte Arbeitsplätze angezeigt.";
+}
+document.querySelectorAll("[data-shift]").forEach(b=>b.onclick=()=>{shift=b.dataset.shift;document.querySelectorAll("[data-shift]").forEach(x=>x.classList.toggle("active",x===b));render()});
+dateEl.onchange=render;
+function getLines(items){
+ const groups=[]; for(const it of items){const str=(it.str||"").trim();if(!str)continue;const x=it.transform[4],y=it.transform[5];let g=groups.find(a=>Math.abs(a.y-y)<2.2);if(!g){g={y,parts:[]};groups.push(g)}g.parts.push({x,text:str})}
+ groups.forEach(g=>g.parts.sort((a,b)=>a.x-b.x));return groups.sort((a,b)=>b.y-a.y);
+}
+function dateKey(s,year){let m=s.match(/(\d{1,2})\.(\d{1,2})\./);if(!m)return null;return `${year}-${m[2].padStart(2,"0")}-${m[1].padStart(2,"0")}`}
+async function extractPage(pdf,pageNo,targetDate,section,headingText,stopText){
+ const page=await pdf.getPage(pageNo), content=await page.getTextContent(), lines=getLines(content.items);
+ const headerIndex=lines.findIndex(g=>g.parts.some(p=>/^Name$/i.test(p.text)) && g.parts.some(p=>/^(Mo|Di|Mi|Do|Fr|Sa|So)$/.test(p.text)));
+ if(headerIndex<0)return [];
+ const dateLine=lines.slice(0,headerIndex).reverse().find(g=>g.parts.filter(p=>/^\d{1,2}\.\d{1,2}\.$/.test(p.text)).length>=7);
+ if(!dateLine)return [];
+ const dateParts=dateLine.parts.filter(p=>/^\d{1,2}\.\d{1,2}\.$/.test(p.text)).sort((a,b)=>a.x-b.x);
+ const fullText=content.items.map(i=>i.str||"").join(" ");
+ const years=[...fullText.matchAll(/\b\d{1,2}\.\d{1,2}\.(20\d{2})\b/g)].map(m=>m[1]);
+ const year=years.length?years[years.length-1]:String(new Date().getFullYear());
+ const wanted=targetDate.slice(8,10)+"."+targetDate.slice(5,7)+".";
+ const colIndex=dateParts.findIndex(p=>p.text===wanted);
+ if(colIndex<0)return [];
+ const x=dateParts[colIndex].x;
+ const left=colIndex===0?x-20.3:(dateParts[colIndex-1].x+x)/2;
+ const right=colIndex===dateParts.length-1?x+20.3:(x+dateParts[colIndex+1].x)/2;
+ const headingIndex=lines.findIndex((g,i)=>i>headerIndex && g.parts.map(p=>p.text).join(" ").toLowerCase().includes(headingText.toLowerCase()));
+ if(headingIndex<0)return [];
+ const out=[];
+ for(let k=headingIndex+1;k<lines.length;k++){
+  const g=lines[k], joined=g.parts.map(p=>p.text).join(" ");
+  if(stopText && joined.toLowerCase().includes(stopText.toLowerCase()))break;
+  if(/Erläuterungen|17\.12\.20\d\d|von 6/i.test(joined))break;
+  // Namen stehen links der Dienstspalten. Nie vorherige Tages-Spalten als Namensbestandteil übernehmen.
+  const nameParts=g.parts.filter(p=>p.x<160);
+  if(!nameParts.length)continue;
+  const name=nameParts.map(p=>p.text).join(" ").replace(/\s+/g," ").trim();
+  if(!name.includes(","))continue;
+  const cell=g.parts.filter(p=>p.x>=left && p.x<right).map(p=>p.text).join("").trim();
+  if(!cell || /^(Abw\.?|Frei)$/i.test(cell))continue;
+  const code=norm(cell);
+  if(!/^\d{1,4}(?:\.\d+)?$/.test(code))continue;
+  out.push({name,code,date:targetDate,section});
+ }
+ return out;
+}
+// Wochen-PDF lokal in IndexedDB speichern, damit es nicht für jeden Tag neu gewählt werden muss.
+const DB_NAME="mein-stellwerk", STORE="dienstplan", KEY="wochenpdf";
+function openStore(){return new Promise((resolve,reject)=>{const req=indexedDB.open(DB_NAME,1);req.onupgradeneeded=()=>req.result.createObjectStore(STORE);req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error)})}
+async function savePdf(bytes,name){const db=await openStore();return new Promise((resolve,reject)=>{const tx=db.transaction(STORE,"readwrite");tx.objectStore(STORE).put({bytes,name,savedAt:Date.now()},KEY);tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error)})}
+async function loadPdf(){const db=await openStore();return new Promise((resolve,reject)=>{const req=db.transaction(STORE).objectStore(STORE).get(KEY);req.onsuccess=()=>resolve(req.result||null);req.onerror=()=>reject(req.error)})}
+async function parseWeek(bytes){
+ if(!window.pdfjsLib)throw new Error("PDF-Lesebibliothek konnte nicht geladen werden. Bitte Internetverbindung prüfen.");
+ pdfjsLib.GlobalWorkerOptions.workerSrc="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+ const pdf=await pdfjsLib.getDocument({data:bytes}).promise;
+ const firstPage=await pdf.getPage(2), firstContent=await firstPage.getTextContent();
+ const firstLines=getLines(firstContent.items);
+ const headerIndex=firstLines.findIndex(g=>g.parts.some(p=>/^Name$/i.test(p.text)));
+ const dateLine=firstLines.slice(0,headerIndex).reverse().find(g=>g.parts.filter(p=>/^\d{1,2}\.\d{1,2}\.$/.test(p.text)).length>=7);
+ if(!dateLine)throw new Error("Die sieben Tages-Spalten im PDF wurden nicht erkannt.");
+ const dateParts=dateLine.parts.filter(p=>/^\d{1,2}\.\d{1,2}\.$/.test(p.text)).sort((a,b)=>a.x-b.x);
+ const allText=firstContent.items.map(i=>i.str||"").join(" ");
+ const years=[...allText.matchAll(/\b\d{1,2}\.\d{1,2}\.(20\d{2})\b/g)].map(m=>m[1]);
+ const year=years.length?years[years.length-1]:String(new Date().getFullYear());
+ const days=dateParts.map(p=>dateKey(p.text,year));
+ const all=[];
+ for(const d of days){
+  all.push(...await extractPage(pdf,1,d,"Einsatzleiter","Einsatzleiter","Oberverkehrsmeister"));
+  all.push(...await extractPage(pdf,2,d,"Leitstelle","Verkehrsmeister Leitstelle","Erläuterungen"));
+  all.push(...await extractPage(pdf,3,d,"Infomanager","Infomanager Leitstelle","VM in Einweisung"));
+ }
+ return all;
+}
+async function activatePdf(bytes,name,fromSaved=false){
+ document.getElementById("status").textContent="Wochen-Dienstplan wird eingelesen …";
+ try{
+  records=await parseWeek(bytes);loaded=true;render();
+  document.getElementById("summary").textContent=name+" · "+records.length+" Einträge für die ganze Woche";
+  document.getElementById("status").textContent=records.length?"Dienstplan gespeichert. Jetzt kannst du oben jeden Tag und jede Schicht auswählen – ein erneuter Upload ist nicht nötig.":"PDF wurde geöffnet, aber keine passenden Tabellenzeilen erkannt. Bitte den PDF-Aufbau prüfen.";
+ }catch(err){document.getElementById("status").textContent="Fehler beim PDF-Lesen: "+err.message}
+}
+document.getElementById("file").onchange=async e=>{
+ const f=e.target.files[0];if(!f)return;
+ try{const bytes=await f.arrayBuffer();await savePdf(bytes,f.name);await activatePdf(bytes,f.name)}
+ catch(err){document.getElementById("status").textContent="Speichern fehlgeschlagen: "+err.message}
+};
+(async()=>{
+ try{
+  const saved=await loadPdf();
+  if(saved&&saved.bytes){await activatePdf(saved.bytes,saved.name||"Gespeicherter Dienstplan",true)}
+  else{document.getElementById("status").textContent="Noch kein Wochen-Dienstplan gespeichert. Bitte einmal die PDF auswählen."}
+ }catch(err){document.getElementById("status").textContent="Lokaler Speicher nicht verfügbar: "+err.message}
+})();
+render();
+</script></body></html>
